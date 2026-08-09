@@ -2,16 +2,19 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from portfolio_agent.gemini import METRIC_CONTRACT, GeminiPlanner
+from portfolio_agent.gemini import METRIC_CONTRACT, GeminiPlanner, _gemini_json_schema
 from portfolio_agent.models import AnalysisPlan, KPIValue, PresentationSpec, QueryProposal
+from portfolio_agent.response.models import VerbalizedResponse
 
 
 class _FakeModels:
     def __init__(self):
         self.prompts: list[str] = []
+        self.configs: list[object] = []
 
     def generate_content(self, *, model, contents, config):
         self.prompts.append(contents)
+        self.configs.append(config)
         if len(self.prompts) == 1:
             return SimpleNamespace(parsed=None, text='{"display":"pie"}')
         return SimpleNamespace(
@@ -46,6 +49,19 @@ def test_structured_output_gets_one_bounded_schema_repair() -> None:
     assert result.display == "table"
     assert len(models.prompts) == 2
     assert "failed the required structured-output contract" in models.prompts[1]
+    assert models.configs[0].response_schema is None
+    assert models.configs[0].response_json_schema is not None
+
+
+def test_gemini_json_schema_preserves_strict_objects_and_removes_unsupported_annotations() -> None:
+    pydantic_schema = VerbalizedResponse.model_json_schema()
+    gemini_schema = _gemini_json_schema(VerbalizedResponse)
+
+    assert pydantic_schema["additionalProperties"] is False
+    assert gemini_schema["additionalProperties"] is False
+    assert gemini_schema["$defs"]["SupportedStatement"]["additionalProperties"] is False
+    assert "default" in pydantic_schema["properties"]["presentation_recommendation"]
+    assert "default" not in gemini_schema["properties"]["presentation_recommendation"]
 
 
 def test_transient_api_error_gets_one_bounded_retry(monkeypatch) -> None:

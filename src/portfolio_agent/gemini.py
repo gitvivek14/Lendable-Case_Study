@@ -123,6 +123,62 @@ Execution and defaults
 TModel = TypeVar("TModel", bound=BaseModel)
 
 
+_GEMINI_JSON_SCHEMA_KEYS = {
+    "$id",
+    "$defs",
+    "$ref",
+    "$anchor",
+    "type",
+    "format",
+    "title",
+    "description",
+    "enum",
+    "items",
+    "prefixItems",
+    "minItems",
+    "maxItems",
+    "minimum",
+    "maximum",
+    "anyOf",
+    "oneOf",
+    "properties",
+    "additionalProperties",
+    "required",
+    "propertyOrdering",
+}
+
+
+def _gemini_json_schema(schema: type[BaseModel]) -> dict[str, Any]:
+    """Convert Pydantic JSON Schema to Gemini's documented JSON subset.
+
+    ``response_schema`` uses Gemini's smaller OpenAPI-style schema and rejects
+    Pydantic's ``additionalProperties`` keyword. ``response_json_schema`` supports
+    that keyword, so strict model contracts can remain intact. Pydantic annotations
+    outside Gemini's supported subset (for example ``default``) are omitted here;
+    the complete Pydantic model is still applied to the returned payload locally.
+    """
+
+    def clean_node(node: Any) -> Any:
+        if isinstance(node, list):
+            return [clean_node(item) for item in node]
+        if not isinstance(node, dict):
+            return node
+
+        cleaned: dict[str, Any] = {}
+        for key, value in node.items():
+            if key not in _GEMINI_JSON_SCHEMA_KEYS:
+                continue
+            if key in {"properties", "$defs"}:
+                cleaned[key] = {name: clean_node(child) for name, child in value.items()}
+            elif key == "additionalProperties" and isinstance(value, dict):
+                cleaned[key] = clean_node(value)
+            else:
+                cleaned[key] = clean_node(value)
+        return cleaned
+
+    return clean_node(schema.model_json_schema())
+
+
 class GeminiPlanner:
     """Typed LLM stages used by the bounded portfolio-agent state machine."""
 
@@ -170,7 +226,7 @@ class GeminiPlanner:
                             temperature=0,
                             max_output_tokens=4096,
                             response_mime_type="application/json",
-                            response_schema=schema,
+                            response_json_schema=_gemini_json_schema(schema),
                         ),
                     )
                     break
