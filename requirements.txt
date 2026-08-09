@@ -1,0 +1,8 @@
+streamlit>=1.61,<2
+pandas>=2.2,<3
+plotly>=5.24,<7
+google-genai>=1.0,<2
+openai>=1.66,<3
+pydantic>=2.9,<3
+sqlglot>=26,<29
+python-dotenv>=1.0,<2

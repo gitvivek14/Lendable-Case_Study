@@ -1,0 +1,38 @@
+[
+  {
+    "question": "Does PAR include late rescheduled loans?",
+    "analysis": "reschedule_lateness",
+    "sub_intent": "par_inclusion",
+    "answer_target": "late_rescheduled_loans_are_included_in_par"
+  },
+  {
+    "question": "Are rescheduled late loans counted in PAR?",
+    "analysis": "reschedule_lateness",
+    "sub_intent": "par_inclusion",
+    "answer_target": "late_rescheduled_loans_are_included_in_par"
+  },
+  {
+    "question": "Do we exclude rescheduled loans from portfolio at risk?",
+    "analysis": "reschedule_lateness",
+    "sub_intent": "par_inclusion",
+    "answer_target": "late_rescheduled_loans_are_included_in_par"
+  },
+  {
+    "question": "Can the database prove which schedule was used to calculate days_late?",
+    "analysis": "reschedule_lateness",
+    "sub_intent": "days_late_schedule_provenance",
+    "answer_target": "days_late_schedule_provenance"
+  },
+  {
+    "question": "Do we know whether DPD comes from the original or revised schedule?",
+    "analysis": "reschedule_lateness",
+    "sub_intent": "days_late_schedule_provenance",
+    "answer_target": "days_late_schedule_provenance"
+  },
+  {
+    "question": "Can we verify which repayment schedule produced days_late?",
+    "analysis": "reschedule_lateness",
+    "sub_intent": "days_late_schedule_provenance",
+    "answer_target": "days_late_schedule_provenance"
+  }
+]

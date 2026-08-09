@@ -1,0 +1,44 @@
+{
+  "version": "portfolio-metrics/1.0.0",
+  "effective_date": "2026-08-07",
+  "currency": "KES",
+  "reporting_date": "MAX(history.record_date)",
+  "active_status_exclusions": ["Paid-off", "Write-off"],
+  "par_thresholds": {
+    "PAR0+": {"operator": ">", "days_late": 0},
+    "PAR30+": {"operator": ">=", "days_late": 30},
+    "PAR60+": {"operator": ">=", "days_late": 60}
+  },
+  "exposure_sql": "MAX(loans.principal - history.amount_paid, 0)",
+  "latest_snapshot_order": ["record_date DESC", "month_on_book DESC"],
+  "default_par_basis": "exposure",
+  "row_limit": 500,
+  "rules": [
+    "amount_due and amount_paid are cumulative snapshots. Never sum them across months for a lifetime total; use LAG to derive monthly flows.",
+    "Active portfolio at a reporting date excludes status IN ('Paid-off', 'Write-off'). Apply the date/snapshot selection before the terminal-status exclusion.",
+    "PAR0+ means days_late > 0; PAR30+ means days_late >= 30; PAR60+ means days_late >= 60.",
+    "Outstanding exposure is MAX(principal - amount_paid, 0). It is the governed portfolio proxy because amount_paid is not split into principal and interest.",
+    "Latest snapshot per loan uses ROW_NUMBER() OVER (PARTITION BY loan_id ORDER BY record_date DESC, month_on_book DESC) = 1.",
+    "Loans without history cannot enter performance denominators. Terminal rows continue in history, so resolved-loan analysis must select one latest row per loan.",
+    "A resolved loan has latest status IN ('Paid-off', 'Write-off'). Compare terminal write-off rates only among resolved loans to avoid right-censoring.",
+    "Payment coverage is SUM(amount_paid) / NULLIF(SUM(amount_due), 0) at one common snapshot or month-on-book. Use LAG deltas for period collection rates.",
+    "For broad PAR questions, return PAR0+, PAR30+, and PAR60+ on both loan-count and exposure bases. Percentage aliases end in _pct and are scaled 0 to 100.",
+    "For a PAR trend, show the full calendar trend and explicitly compare the latest snapshot with 12 months earlier. Describe observed percentage-point movement and volatility.",
+    "For PAR-driver analysis, measure each segment's risky-exposure contribution as segment risky exposure divided by total portfolio exposure at the same date. Driver impact is current contribution minus prior contribution in percentage points. Contributions for every complete dimension must reconcile to portfolio exposure PAR.",
+    "Driver analysis may report segment PAR rates as context, but must not rank rates alone or claim causality. Investigate originator, product, vintage, aging, and rescheduling dimensions.",
+    "Active rescheduled loans are included in PAR unless explicitly filtered out because PAR uses status and days_late, not reschedule_flag.",
+    "The month-on-book 1 cumulative-due pattern may be compared with original and revised contractual terms. This is observed schedule evidence, not proof of how days_late was produced.",
+    "The exact days_late provenance cannot be independently reconstructed because the schema lacks a reschedule effective date, schedule version, and installment-level contractual schedule.",
+    "Current reschedule_flag has no effective date. Do not claim that historical snapshots were already rescheduled; disclose this leakage limitation in longitudinal group comparisons.",
+    "Do not infer absent fields, send raw portfolio rows unnecessarily, describe thresholds as external standards, or claim causality from observational segment comparisons."
+  ],
+  "glossary": {
+    "Active": "At a reporting snapshot, status is neither Paid-off nor Write-off.",
+    "PAR0+": "Share with days_late > 0.",
+    "PAR30+": "Share with days_late >= 30.",
+    "PAR60+": "Share with days_late >= 60.",
+    "Exposure": "MAX(principal - cumulative amount_paid, 0), the assignment's exposure proxy.",
+    "Driver contribution": "Segment risky exposure divided by total active portfolio exposure at the same date.",
+    "Driver impact": "Current segment contribution minus comparison-period contribution, in percentage points."
+  }
+}

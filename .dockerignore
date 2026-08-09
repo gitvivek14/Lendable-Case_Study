@@ -1,0 +1,12 @@
+.env
+.git
+.gitignore
+.pytest_cache
+.streamlit-test.*.log
+.venv
+**/__pycache__
+**/*.py[cod]
+tests
+scripts
+*.pdf
+README.md
