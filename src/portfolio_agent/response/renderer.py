@@ -74,29 +74,17 @@ def render_grounded_answer(
             paragraphs.append("\n".join(f"- {item.text}" for item in verbalized.supporting_points))
         if verbalized.limitations:
             paragraphs.append("\n".join(f"- {item.text}" for item in verbalized.limitations))
-    elif plan.primary_claim is not None:
-        primary_label = (
-            "Direct answer"
-            if plan.primary_claim.level
-            == AnswerabilityLevel.NOT_ANSWERABLE_FROM_AVAILABLE_DATA
-            else CLAIM_LABELS[plan.primary_claim.level]
-        )
-        paragraphs.append(
-            f"**{primary_label}:** {plan.primary_claim.claim}"
-        )
-        for claim in plan.supporting_claims:
-            paragraphs.append(f"**{CLAIM_LABELS[claim.level]}:** {claim.claim}")
-        required_non_claims = [
-            fact.text for fact in plan.facts if fact.fact_id in plan.required_fact_ids
-        ]
-        if required_non_claims:
-            paragraphs.append("\n".join(f"- {text}" for text in required_non_claims))
-    else:
+    elif plan.comparison_trends or plan.full_history_trends:
         summary = next((fact.text for fact in plan.facts if fact.fact_id == "governed.verified_summary"), None)
         if summary:
             paragraphs.append(summary)
+        required_dependencies = {
+            dependency
+            for claim_id in plan.required_claim_ids
+            for dependency in plan.claim_for(claim_id).dependency_fact_ids
+        }
         required_comparisons = [
-            item for item in plan.comparison_trends if item.fact_id in plan.required_fact_ids
+            item for item in plan.comparison_trends if item.fact_id in required_dependencies
         ]
         if required_comparisons:
             paragraphs.append("\n".join(_comparison_sentence(item) for item in required_comparisons))
@@ -107,6 +95,25 @@ def render_grounded_answer(
                 )
         elif plan.full_history_trends:
             paragraphs.append("\n".join(_full_history_sentence(item) for item in plan.full_history_trends))
+    elif plan.claims:
+        ordered_ids = list(dict.fromkeys([
+            *plan.primary_claim_ids,
+            *plan.required_claim_ids,
+            *plan.optional_claim_ids,
+        ]))
+        for claim_id in ordered_ids:
+            claim = plan.claim_for(claim_id)
+            label = (
+                "Direct answer"
+                if claim_id in plan.primary_claim_ids
+                and claim.level == AnswerabilityLevel.NOT_ANSWERABLE_FROM_AVAILABLE_DATA
+                else CLAIM_LABELS[claim.level]
+            )
+            paragraphs.append(f"**{label}:** {claim.claim}")
+    else:
+        paragraphs.extend(
+            fact.text for fact in plan.facts if fact.kind != "methodology"
+        )
 
     presentation_name = (
         verbalized.presentation_recommendation

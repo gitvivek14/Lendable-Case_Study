@@ -2,17 +2,109 @@ from __future__ import annotations
 
 import pandas as pd
 
-from portfolio_agent.analytics import analyze_trend
+from portfolio_agent.analytics import TrendDirection, TrendFacts, analyze_trend
 from portfolio_agent.evidence.resolver import ResolvedClaims
 from portfolio_agent.models import (
     AnalysisKind,
     AnalysisResult,
     AnswerabilityLevel,
+    ClaimType,
+    EvidenceClaim,
     SemanticPlan,
 )
 from portfolio_agent.semantic.response_registry import RESPONSE_CAPABILITIES
 
 from .models import GroundedAnswerPlan, GroundedFact
+
+
+def _claim_from_fact(
+    fact: GroundedFact,
+    *,
+    route: str,
+    claim_type: ClaimType = ClaimType.ANALYSIS_FINDING,
+) -> EvidenceClaim:
+    if fact.kind == "limitation":
+        claim_type = ClaimType.LIMITATION
+    return EvidenceClaim(
+        key=fact.fact_id,
+        level=fact.level,
+        claim=fact.text,
+        value=fact.values or None,
+        claim_type=claim_type,
+        dependency_fact_ids=[fact.fact_id],
+        semantics=dict(fact.values),
+        provenance={"route": route},
+    )
+
+
+def _trend_claim(
+    trend: TrendFacts,
+    *,
+    route: str,
+    window_months: int | None = None,
+) -> EvidenceClaim:
+    dependencies = [trend.fact_id]
+    semantics = {
+        "metric": trend.metric,
+        "scope": trend.scope,
+        "start_date": trend.start_date,
+        "end_date": trend.end_date,
+        "start_value": trend.start_value,
+        "end_value": trend.end_value,
+        "signed_change": str(trend.signed_change) if trend.signed_change is not None else None,
+        "magnitude": str(trend.change_magnitude) if trend.change_magnitude is not None else None,
+        "direction": trend.overall_direction.value,
+        "unit": trend.change_unit,
+        "precision": trend.display_precision,
+        "formatted_start": trend.formatted_start,
+        "formatted_end": trend.formatted_end,
+        "formatted_signed": trend.formatted_change,
+        "formatted_natural": trend.formatted_natural_change,
+        "shape": trend.shape.value,
+        "monotonic": trend.monotonic,
+    }
+    if window_months is not None:
+        semantics["window_months"] = window_months
+        dependencies.append("comparison.window")
+    direction = {
+        TrendDirection.UP: "increased",
+        TrendDirection.DOWN: "decreased",
+        TrendDirection.FLAT: "was effectively unchanged",
+        TrendDirection.UNKNOWN: "could not be compared",
+    }[trend.overall_direction]
+    if trend.scope == "comparison":
+        claim_text = (
+            f"Over the {window_months}-month comparison window, {trend.metric} {direction} "
+            f"from {trend.formatted_start} on {trend.start_date} to {trend.formatted_end} "
+            f"on {trend.end_date}; the signed change is {trend.formatted_change}."
+        )
+        claim_type = ClaimType.TREND_CHANGE
+    else:
+        claim_text = (
+            f"Across the available history, {trend.metric} has shape {trend.shape.value}, "
+            f"from {trend.formatted_start} on {trend.start_date} to {trend.formatted_end} "
+            f"on {trend.end_date}."
+        )
+        claim_type = ClaimType.TREND_HISTORY
+    return EvidenceClaim(
+        key=trend.fact_id,
+        level=AnswerabilityLevel.PROVEN_FROM_DATA,
+        claim=claim_text,
+        claim_type=claim_type,
+        dependency_fact_ids=dependencies,
+        semantics=semantics,
+        provenance={"route": route},
+    )
+
+
+def _enrich_claim(claim: EvidenceClaim, *, route: str) -> EvidenceClaim:
+    semantics = dict(claim.semantics)
+    if not semantics and isinstance(claim.value, dict):
+        semantics = dict(claim.value)
+    return claim.model_copy(update={
+        "semantics": semantics,
+        "provenance": {**claim.provenance, "route": route},
+    })
 
 
 def _metric_label(column: str) -> str:
@@ -165,16 +257,61 @@ def build_governed_answer_plan(
         required = ["governed.verified_summary"]
         optional = []
 
+    route = "GOVERNED_METRIC"
+    fact_claims = [
+        _claim_from_fact(
+            fact,
+            route=route,
+            claim_type=(
+                ClaimType.CONTRIBUTION
+                if fact.fact_id.startswith("contribution.")
+                else ClaimType.SNAPSHOT
+                if fact.fact_id.startswith("snapshot.")
+                else ClaimType.FACT
+            ),
+        )
+        for fact in facts
+    ]
+    trend_claims = [
+        *[_trend_claim(item, route=route) for item in full_history],
+        *[
+            _trend_claim(
+                item,
+                route=route,
+                window_months=semantic_plan.comparison_months,
+            )
+            for item in comparisons
+        ],
+    ]
+    claims = [*fact_claims, *trend_claims]
+    claim_by_dependency = {
+        dependency: claim.claim_id
+        for claim in claims
+        for dependency in claim.dependency_fact_ids
+        if dependency != "comparison.window" or claim.key == "comparison.window"
+    }
+    required_claim_ids = [
+        claim_by_dependency[item]
+        for item in required
+        if item in claim_by_dependency
+    ]
+    optional_claim_ids = [
+        claim_by_dependency[item]
+        for item in optional
+        if item in claim_by_dependency and claim_by_dependency[item] not in required_claim_ids
+    ]
+
     return GroundedAnswerPlan(
         title=title,
         answer_type=capability.answer_type,
         answer_target=capability.answer_target,
+        claims=claims,
         facts=facts,
         full_history_trends=full_history,
         comparison_trends=comparisons,
-        required_fact_ids=list(dict.fromkeys(required)),
-        optional_fact_ids=list(dict.fromkeys(item for item in optional if item not in required)),
-        primary_fact_ids=list(dict.fromkeys(required)),
+        required_claim_ids=list(dict.fromkeys(required_claim_ids)),
+        optional_claim_ids=list(dict.fromkeys(optional_claim_ids)),
+        primary_claim_ids=list(dict.fromkeys(required_claim_ids)),
         presentation_options=list(capability.presentation_options),
         presentation_recommendation=_presentation(semantic_plan, capability.presentation_options),
         allow_model_verbalization=True,
@@ -213,11 +350,26 @@ def _trusted_facts(plan: SemanticPlan, result: AnalysisResult) -> tuple[list[Gro
                       f"from {float(prior['par0_loan_pct']):.1f}% to {float(current['par0_loan_pct']):.1f}% and "
                       f"exposure PAR0+ moved from {prior_exposure_par:.2f}% to "
                       f"{current_exposure_par:.2f}% ({portfolio_change:+.2f} percentage points)."),
+                values={
+                    "start_date": str(prior["record_date"]),
+                    "end_date": str(current["record_date"]),
+                    "active_loans_start": int(prior["active_loans"]),
+                    "active_loans_end": int(current["active_loans"]),
+                    "par0_loan_start_pct": float(prior["par0_loan_pct"]),
+                    "par0_loan_end_pct": float(current["par0_loan_pct"]),
+                    "par0_exposure_start_pct": prior_exposure_par,
+                    "par0_exposure_end_pct": current_exposure_par,
+                    "par0_exposure_change_pp": round(portfolio_change, 2),
+                },
             ),
             GroundedFact(
                 fact_id="driver.top_originator",
                 text=(f"{top['segment']} had the largest positive originator contribution change at "
                       f"{float(top['driver_impact_pp']):+.2f} percentage points."),
+                values={
+                    "segment": str(top["segment"]),
+                    "driver_impact_pp": round(float(top["driver_impact_pp"]), 2),
+                },
             ),
             GroundedFact(
                 fact_id="driver.branch_kenya",
@@ -225,11 +377,25 @@ def _trusted_facts(plan: SemanticPlan, result: AnalysisResult) -> tuple[list[Gro
                       f"{float(branch_prior['par0_loan_pct']):.1f}% to {float(branch_current['par0_loan_pct']):.1f}%, "
                       f"while its reconciled exposure contribution changed by "
                       f"{float(impacts[(impacts['dimension']=='Originator') & (impacts['segment']=='Branch Kenya')].iloc[0]['driver_impact_pp']):+.2f} percentage points."),
+                values={
+                    "segment": "Branch Kenya",
+                    "par0_loan_start_pct": float(branch_prior["par0_loan_pct"]),
+                    "par0_loan_end_pct": float(branch_current["par0_loan_pct"]),
+                    "driver_impact_pp": round(float(
+                        impacts[(impacts["dimension"] == "Originator") &
+                                (impacts["segment"] == "Branch Kenya")]
+                        .iloc[0]["driver_impact_pp"]
+                    ), 2),
+                },
             ),
             GroundedFact(
                 fact_id="driver.rescheduled_mix",
                 text=(f"The active rescheduled-loan mix increased from "
                       f"{float(prior['rescheduled_active_pct']):.1f}% to {float(current['rescheduled_active_pct']):.1f}%."),
+                values={
+                    "start_pct": float(prior["rescheduled_active_pct"]),
+                    "end_pct": float(current["rescheduled_active_pct"]),
+                },
             ),
         ])
         required = [
@@ -246,12 +412,20 @@ def _trusted_facts(plan: SemanticPlan, result: AnalysisResult) -> tuple[list[Gro
                 text=(f"Among resolved loans, the write-off rate is "
                       f"{float(rescheduled['writeoff_rate_pct']):.1f}% for rescheduled loans versus "
                       f"{float(original['writeoff_rate_pct']):.1f}% for original-schedule loans."),
+                values={
+                    "rescheduled_writeoff_rate_pct": float(rescheduled["writeoff_rate_pct"]),
+                    "original_writeoff_rate_pct": float(original["writeoff_rate_pct"]),
+                },
             ),
             GroundedFact(
                 fact_id="performance.paid_due",
                 text=(f"Weighted paid-to-due is {float(rescheduled['weighted_paid_due_pct']):.1f}% for "
                       f"rescheduled loans versus {float(original['weighted_paid_due_pct']):.1f}% for "
                       "original-schedule loans."),
+                values={
+                    "rescheduled_weighted_paid_due_pct": float(rescheduled["weighted_paid_due_pct"]),
+                    "original_weighted_paid_due_pct": float(original["weighted_paid_due_pct"]),
+                },
             ),
             GroundedFact(
                 fact_id="performance.longitudinal_support",
@@ -290,29 +464,42 @@ def build_claim_answer_plan(
     else:
         facts, workflow_required = _trusted_facts(semantic_plan, analysis_result)
     limitation_facts = _material_limitations(limitations)
-    primary_id = f"claim.{resolved.primary.key}"
+    route = "TRUSTED_ANALYSIS"
+    resolved_claims = [
+        _enrich_claim(claim, route=route)
+        for claim in [resolved.primary, *resolved.supporting]
+    ]
+    generated_claims = [
+        *[_claim_from_fact(fact, route=route) for fact in facts],
+        *[_claim_from_fact(fact, route=route) for fact in limitation_facts],
+    ]
+    claims = [*resolved_claims, *generated_claims]
+    primary_id = resolved.primary.claim_id
     required = [
         primary_id,
-        *[f"claim.{claim.key}" for claim in resolved.required_supporting],
-        *workflow_required,
+        *[claim.claim_id for claim in resolved.required_supporting],
+        *[f"claim.{fact_id}" for fact_id in workflow_required],
     ]
     optional = [
-        *[f"claim.{claim.key}" for claim in resolved.optional_supporting],
-        *[fact.fact_id for fact in facts if fact.fact_id not in workflow_required],
-        *[fact.fact_id for fact in limitation_facts],
+        *[claim.claim_id for claim in resolved.optional_supporting],
+        *[
+            f"claim.{fact.fact_id}"
+            for fact in facts
+            if fact.fact_id not in workflow_required
+        ],
+        *[f"claim.{fact.fact_id}" for fact in limitation_facts],
     ]
     return GroundedAnswerPlan(
         title=title,
         answer_type=capability.answer_type,
         answer_target=capability.answer_target,
-        primary_claim=resolved.primary,
-        supporting_claims=list(resolved.supporting),
+        claims=claims,
         facts=facts,
         limitation_facts=limitation_facts,
         methodology=limitations,
-        required_fact_ids=list(dict.fromkeys(required)),
-        optional_fact_ids=list(dict.fromkeys(item for item in optional if item not in required)),
-        primary_fact_ids=[primary_id],
+        required_claim_ids=list(dict.fromkeys(required)),
+        optional_claim_ids=list(dict.fromkeys(item for item in optional if item not in required)),
+        primary_claim_ids=[primary_id],
         presentation_options=list(capability.presentation_options),
         presentation_recommendation=_presentation(semantic_plan, capability.presentation_options),
         allow_model_verbalization=allow_model_verbalization,

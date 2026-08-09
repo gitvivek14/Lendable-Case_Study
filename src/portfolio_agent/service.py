@@ -45,6 +45,11 @@ from .semantic import RESPONSE_CAPABILITIES, SemanticCompiler, SemanticRouter
 
 StageCallback = Callable[[str, str], None]
 
+RESPONSE_CONTRACT_VERSION = "grounded-answer-plan/3"
+CLAIM_CONTRACT_VERSION = "semantic-claim/1"
+VALIDATOR_VERSION = "semantic-grounding/1"
+VERBALIZER_PROMPT_VERSION = "portfolio-verbalizer/3"
+
 
 @dataclass(slots=True)
 class RequestBudget:
@@ -400,6 +405,16 @@ class PortfolioAgent:
             "provider": self.provider_name,
             "policy_version": POLICY.version,
             "prompt_contract": "semantic-portfolio-agent/2.0",
+            "response_contract_version": RESPONSE_CONTRACT_VERSION,
+            "claim_contract_version": CLAIM_CONTRACT_VERSION,
+            "validator_version": VALIDATOR_VERSION,
+            "verbalizer_prompt_version": VERBALIZER_PROMPT_VERSION,
+            "selected_semantic_claim_ids": answer_plan.required_claim_ids,
+            "expanded_dependency_fact_ids": sorted({
+                dependency
+                for claim_id in answer_plan.required_claim_ids
+                for dependency in answer_plan.claim_for(claim_id).dependency_fact_ids
+            }),
             "retry_count": 0,
         })
         stage("Complete", "Returning validated trusted evidence and explicit provenance")
@@ -425,6 +440,10 @@ class PortfolioAgent:
             return render_grounded_answer(answer_plan), "grounded_answer_plan_renderer", None, False
 
         cache_material = "|".join([
+            RESPONSE_CONTRACT_VERSION,
+            CLAIM_CONTRACT_VERSION,
+            VALIDATOR_VERSION,
+            VERBALIZER_PROMPT_VERSION,
             self.provider_name,
             str(getattr(self.planner, "model", "unknown")),
             question,
@@ -446,7 +465,10 @@ class PortfolioAgent:
             self._remember_composition(cache_key, verbalized)
             return render_grounded_answer(answer_plan, verbalized), "structured_model_composer", None, False
         except Exception as exc:
+            category = getattr(exc, "category", None)
             first_error = self._sanitize_error(exc)
+            if category:
+                first_error = f"{category} · {first_error}"
             repaired = None
             if verbalized is not None and hasattr(self.planner, "repair_verbalization"):
                 stage("Repair grounded response", "Applying one bounded repair without re-running analysis")
@@ -458,7 +480,10 @@ class PortfolioAgent:
                     validate_verbalized_response(candidate, answer_plan)
                     repaired = candidate
                 except Exception as repair_exc:
+                    category = getattr(repair_exc, "category", None)
                     first_error = self._sanitize_error(repair_exc)
+                    if category:
+                        first_error = f"{category} · {first_error}"
             if repaired is not None:
                 self._remember_composition(cache_key, repaired)
                 return render_grounded_answer(answer_plan, repaired), "repaired_structured_model_composer", first_error, False
@@ -867,6 +892,23 @@ class PortfolioAgent:
                 "provider": self.provider_name,
                 "policy_version": POLICY.version,
                 "prompt_contract": "semantic-portfolio-agent/2.0",
+                "response_contract_version": RESPONSE_CONTRACT_VERSION,
+                "claim_contract_version": CLAIM_CONTRACT_VERSION,
+                "validator_version": VALIDATOR_VERSION,
+                "verbalizer_prompt_version": VERBALIZER_PROMPT_VERSION,
+                "selected_semantic_claim_ids": grounded_answer_plan.get(
+                    "required_claim_ids", []
+                ),
+                "expanded_dependency_fact_ids": sorted({
+                    dependency
+                    for claim in grounded_answer_plan.get("claims", [])
+                    if (
+                        claim.get("key")
+                        if str(claim.get("key", "")).startswith("claim.")
+                        else f"claim.{claim.get('key')}"
+                    ) in grounded_answer_plan.get("required_claim_ids", [])
+                    for dependency in claim.get("dependency_fact_ids", [])
+                }),
                 "retry_count": 0,
                 "answerability_levels": ["PROVEN_FROM_DATA"],
                 "grounded_answer_plan": grounded_answer_plan,

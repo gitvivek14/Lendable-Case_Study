@@ -300,30 +300,33 @@ Semantic plan: {semantic_plan.model_dump_json(indent=2)}
         prompt = f"""
 You are a concise verbalizer for a governed portfolio-risk agent. The supplied
 GroundedAnswerPlan is the complete factual contract. Do not calculate, reinterpret,
-or introduce facts. Every statement must cite one or more exact fact IDs from the plan.
+or introduce facts. Every statement must cite one or more exact semantic claim IDs
+from the plan. Atomic dependency facts are expanded and validated by the backend.
 
 Rules:
-1. Preserve claim evidence levels exactly.
-2. Introduce no number absent from the factual contract.
+1. Preserve the backend-owned evidence level and assertion_mode of every cited claim
+   in the natural wording. Do not output certainty, evidence_level, or assertion_mode.
+2. Introduce no number absent from the cited semantic claims and their dependencies.
 3. Do not infer trend direction, monotonicity, extrema, causality, or volatility.
    Use formatted_start, formatted_end, and formatted_change for trend quantities.
    A change between percentage rates uses percentage points, never percent.
 4. Do not use steady/continuous/consistent trend language unless the supplied trend
    shape explicitly permits it.
 5. A NOT_ANSWERABLE claim must remain an explicit limitation.
-6. Cite every required_fact_id somewhere in the response. The summary must cite at
-   least one primary_fact_id and directly answer the selected answer_target.
+6. Cite every required_claim_id somewhere in the response. The summary must cite at
+   least one primary_claim_id and directly answer the selected
+   answer_target.
 7. Optional facts may be omitted. Methodology is for the UI expander and should not be
    repeated unless it materially changes the answer.
-8. Set each statement certainty to the least-certain evidence level among its cited facts.
-   Prefer separate statements when required facts have different certainty levels.
+8. Never combine claims with different assertion_mode values in one statement. Put
+   direct findings, qualified inferences, and data limitations in separate statements.
 9. Select one presentation_recommendation only from presentation_options.
 10. Prefer a short risk-officer-friendly synthesis that compares direction and magnitude
     instead of listing mechanical diagnostics.
 
 Question: {question}
 Semantic plan: {semantic_plan.model_dump_json(indent=2)}
-Grounded factual contract: {answer_plan.model_dump_json(indent=2)}
+Grounded factual contract: {json.dumps(answer_plan.composition_contract(), indent=2)}
 """
         return self._structured(prompt, VerbalizedResponse)
 
@@ -336,14 +339,16 @@ Grounded factual contract: {answer_plan.model_dump_json(indent=2)}
         feedback: str,
     ) -> VerbalizedResponse:
         prompt = f"""
-Repair the structured verbalization so every statement cites only valid fact IDs and
-uses only facts present in the GroundedAnswerPlan. Preserve evidence levels and do not
-introduce calculations or qualitative trend properties. Cover every required_fact_id,
-make the summary cite primary_fact_ids, and select only an allowed presentation.
+Repair the structured verbalization so every statement cites only valid semantic claim IDs
+and uses only claims present in the GroundedAnswerPlan. Preserve evidence levels and do not
+introduce calculations or qualitative trend properties. Cover every required_claim_id,
+make the summary cite primary_claim_ids, and select only an allowed presentation.
+Do not output certainty, evidence_level, effective_level, or assertion_mode. Split
+claims with different backend assertion modes into separate statements.
 
 Question: {question}
 Semantic plan: {semantic_plan.model_dump_json(indent=2)}
-Grounded factual contract: {answer_plan.model_dump_json(indent=2)}
+Grounded factual contract: {json.dumps(answer_plan.composition_contract(), indent=2)}
 Previous verbalization: {previous.model_dump_json(indent=2)}
 Validation feedback: {feedback}
 """

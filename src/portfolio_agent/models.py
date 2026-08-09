@@ -71,6 +71,26 @@ class AnswerabilityLevel(str, Enum):
     NOT_ANSWERABLE_FROM_AVAILABLE_DATA = "NOT_ANSWERABLE_FROM_AVAILABLE_DATA"
 
 
+class AssertionMode(str, Enum):
+    """Backend-owned rules for how a supported proposition may be stated."""
+
+    DIRECT_ASSERTION = "DIRECT_ASSERTION"
+    QUALIFIED_INFERENCE = "QUALIFIED_INFERENCE"
+    LIMITATION = "LIMITATION"
+
+
+class ClaimType(str, Enum):
+    FACT = "FACT"
+    SNAPSHOT = "SNAPSHOT"
+    TREND_CHANGE = "TREND_CHANGE"
+    TREND_HISTORY = "TREND_HISTORY"
+    COMPARISON = "COMPARISON"
+    CONTRIBUTION = "CONTRIBUTION"
+    ANALYSIS_FINDING = "ANALYSIS_FINDING"
+    LIMITATION = "LIMITATION"
+    AD_HOC_RESULT = "AD_HOC_RESULT"
+
+
 class SubIntent(str, Enum):
     HISTORICAL_TREND = "historical_trend"
     CURRENT_COMPARISON = "current_comparison"
@@ -174,6 +194,31 @@ class EvidenceClaim(BaseModel):
     claim: str
     value: Any = None
     supporting_fields: list[str] = Field(default_factory=list)
+    claim_type: ClaimType = ClaimType.FACT
+    dependency_fact_ids: list[str] = Field(default_factory=list)
+    semantics: dict[str, Any] = Field(default_factory=dict)
+    provenance: dict[str, Any] = Field(default_factory=dict)
+    assertion_mode: AssertionMode | None = None
+
+    @model_validator(mode="after")
+    def derive_assertion_mode(self) -> "EvidenceClaim":
+        expected = {
+            AnswerabilityLevel.PROVEN_FROM_DATA: AssertionMode.DIRECT_ASSERTION,
+            AnswerabilityLevel.INFERRED_FROM_DATA: AssertionMode.QUALIFIED_INFERENCE,
+            AnswerabilityLevel.NOT_ANSWERABLE_FROM_AVAILABLE_DATA: AssertionMode.LIMITATION,
+        }[self.level]
+        if self.assertion_mode is None:
+            self.assertion_mode = expected
+        elif self.assertion_mode != expected:
+            raise ValueError(
+                f"Claim {self.key} assertion mode {self.assertion_mode.value} does not match "
+                f"evidence level {self.level.value}."
+            )
+        return self
+
+    @property
+    def claim_id(self) -> str:
+        return self.key if self.key.startswith("claim.") else f"claim.{self.key}"
 
 
 class AgentPlan(BaseModel):

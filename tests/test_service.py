@@ -82,7 +82,7 @@ class ComposingPlanner(ExplanationFailingPlanner):
             title="Agent-composed PAR comparison",
             summary=SupportedStatement(
                 text="The requested PAR series have different verified movements over the comparison window.",
-                supported_by=list(answer_plan.required_fact_ids),
+                supported_by=list(answer_plan.required_claim_ids),
             ),
             presentation_recommendation="line_chart",
         )
@@ -99,7 +99,7 @@ class InvalidComposingPlanner(ComposingPlanner):
             title="Invalid composition",
             summary=SupportedStatement(
                 text="The unsupported result is 999.99%.",
-                supported_by=list(answer_plan.required_fact_ids),
+                supported_by=list(answer_plan.required_claim_ids),
             ),
             presentation_recommendation="line_chart",
         )
@@ -107,6 +107,36 @@ class InvalidComposingPlanner(ComposingPlanner):
     def repair_verbalization(self, question, semantic_plan, answer_plan, previous, feedback):
         self.repair_calls += 1
         return previous
+
+
+class DownwardTrendPlanner(ComposingPlanner):
+    def plan_semantics(self, question, data_cutoff):
+        return SemanticPlan(
+            route="governed_metric",
+            analysis="par_trend",
+            interpretation="Compare PAR60 exposure over the documented window.",
+            metric="par",
+            thresholds=[60],
+            thresholds_explicit=True,
+            bases=["exposure"],
+            bases_explicit=True,
+            comparison_months=12,
+            time_scope={"type": "history"},
+        )
+
+    def verbalize_answer(self, question, semantic_plan, answer_plan):
+        self.verbalize_calls += 1
+        return VerbalizedResponse(
+            title="PAR60 exposure trend",
+            summary=SupportedStatement(
+                text=(
+                    "Over the 12-month comparison period, PAR60+ Exposure decreased by "
+                    "0.77 percentage points from 10.60% to 9.83%."
+                ),
+                supported_by=list(answer_plan.required_claim_ids),
+            ),
+            presentation_recommendation="line_chart",
+        )
 
 
 def test_ai_chat_does_not_fallback_when_provider_is_unavailable(project_root) -> None:
@@ -216,6 +246,24 @@ def test_invalid_model_composition_repairs_once_then_falls_back(project_root) ->
     assert result.error is None
     assert result.metadata["explanation_mode"] == "grounded_answer_plan_fallback"
     assert result.metadata["explanation_warning"]
+    assert "UNSUPPORTED_NUMBER" in result.metadata["explanation_warning"]
     assert planner.verbalize_calls == 1
     assert planner.repair_calls == 1
     assert "Verified snapshot" in result.takeaway
+
+
+def test_service_accepts_direction_aware_change_and_claim_scoped_window(project_root) -> None:
+    planner = DownwardTrendPlanner()
+    result = PortfolioAgent(project_root=project_root, planner=planner).answer(
+        "Compare PAR60 exposure over 12 months"
+    )
+
+    assert result.error is None
+    assert result.metadata["explanation_mode"] == "structured_model_composer"
+    assert "decreased by 0.77 percentage points" in result.takeaway
+    assert result.metadata["composition_cache_hit"] is False
+    assert "comparison.window" in result.metadata["expanded_dependency_fact_ids"]
+    assert any(
+        item.startswith("trend.comparison.par60_exposure")
+        for item in result.metadata["expanded_dependency_fact_ids"]
+    )

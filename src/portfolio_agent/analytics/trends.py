@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from decimal import Decimal, ROUND_HALF_UP
 from enum import Enum
 from typing import Literal, Sequence
 
@@ -55,6 +56,9 @@ class TrendFacts(BaseModel):
     formatted_start: str | None = None
     formatted_end: str | None = None
     formatted_change: str | None = None
+    signed_change: Decimal | None = None
+    change_magnitude: Decimal | None = None
+    formatted_natural_change: str | None = None
 
 
 def _precision(unit: str) -> int:
@@ -64,8 +68,17 @@ def _precision(unit: str) -> int:
 def _reported(value: float | None, precision: int) -> float | None:
     if value is None:
         return None
-    rounded = round(float(value), precision)
+    quantum = Decimal("1").scaleb(-precision)
+    rounded = float(Decimal(str(value)).quantize(quantum, rounding=ROUND_HALF_UP))
     return 0.0 if rounded == 0 else rounded
+
+
+def _reported_decimal(value: float | None, precision: int) -> Decimal | None:
+    if value is None:
+        return None
+    quantum = Decimal("1").scaleb(-precision)
+    rounded = Decimal(str(value)).quantize(quantum, rounding=ROUND_HALF_UP)
+    return Decimal("0").quantize(quantum) if rounded == 0 else rounded
 
 
 def _formatted_value(value: float | None, unit: str, precision: int) -> str | None:
@@ -88,6 +101,32 @@ def _formatted_change(value: float | None, unit: str, precision: int) -> str | N
     formatted = _formatted_value(abs(value), unit, precision)
     sign = "+" if value > 0 else "-" if value < 0 else ""
     return f"{sign}{formatted}"
+
+
+def _formatted_natural_change(
+    value: Decimal | None,
+    direction: TrendDirection,
+    unit: str,
+    precision: int,
+) -> str | None:
+    if value is None:
+        return None
+    magnitude = abs(value)
+    if unit == "pct":
+        amount = f"{magnitude:.{precision}f} percentage points"
+    elif unit == "currency":
+        amount = f"KES {magnitude:,.{precision}f}"
+    elif unit == "count":
+        amount = f"{magnitude:,.0f}"
+    else:
+        amount = f"{magnitude:,.{precision}f}"
+    verb = {
+        TrendDirection.UP: "increased by",
+        TrendDirection.DOWN: "decreased by",
+        TrendDirection.FLAT: "was effectively unchanged at",
+        TrendDirection.UNKNOWN: "changed by",
+    }[direction]
+    return f"{verb} {amount}"
 
 
 def _direction(value: float, epsilon: float) -> TrendDirection:
@@ -183,6 +222,7 @@ def analyze_trend(
     reported_start = _reported(clean_values[0], precision)
     reported_end = _reported(clean_values[-1], precision)
     reported_change = _reported(net_change, precision)
+    signed_change = _reported_decimal(net_change, precision)
 
     return TrendFacts(
         fact_id=fact_id,
@@ -223,4 +263,9 @@ def analyze_trend(
         formatted_start=_formatted_value(reported_start, unit, precision),
         formatted_end=_formatted_value(reported_end, unit, precision),
         formatted_change=_formatted_change(reported_change, unit, precision),
+        signed_change=signed_change,
+        change_magnitude=abs(signed_change) if signed_change is not None else None,
+        formatted_natural_change=_formatted_natural_change(
+            signed_change, overall, unit, precision
+        ),
     )

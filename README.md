@@ -12,7 +12,7 @@ The language model provides interpretation and explanation. Versioned policies, 
 - Versioned definitions for active loans, PAR thresholds, exposure, comparison windows, and cumulative payment fields.
 - Static SQL safety checks plus SQLite `mode=ro`, `query_only`, extension blocking, timeouts, and row limits.
 - Typed evidence levels: `PROVEN_FROM_DATA`, `INFERRED_FROM_DATA`, and `NOT_ANSWERABLE_FROM_AVAILABLE_DATA`.
-- Evidence-grounded model composition with one wording repair and a validated-evidence renderer if composition remains invalid.
+- Semantic-claim-grounded model composition with backend-owned evidence levels, one wording repair, and a validated-evidence renderer if composition remains invalid.
 - Deterministic chart selection, KPI formatting, CSV export, semantic provenance, assumptions, and executed SQL.
 - Automated regression, routing, safety, grounding, provider-failure, and Streamlit startup tests.
 
@@ -159,7 +159,9 @@ The active policy is stored in `src/portfolio_agent/policies/portfolio_metrics.v
 
 ## Data and model boundary
 
-The provider receives the user question, a compact schema and policy contract, the typed analytical plan, and bounded aggregate evidence required for answer composition. The SQLite file is not uploaded to the model provider. Raw portfolio rows are not sent unless a supported result explicitly requires them, and result size remains bounded.
+The provider receives the user question, a compact schema and policy contract, the typed analytical plan, and bounded semantic claims built from validated aggregate evidence. Each claim carries backend-owned values, direction, units, precision, time scope, evidence level, assertion guidance, and atomic provenance. The response model returns natural language plus claim IDs; it does not decide certainty or recalculate financial values. The SQLite file is not uploaded to the model provider. Raw portfolio rows are not sent unless a supported result explicitly requires them, and result size remains bounded.
+
+The grounding validator expands only the dependencies of claims cited by each statement. It normalizes signed changes such as `-0.77` against equivalent wording such as “decreased by 0.77 percentage points,” keeps percent distinct from percentage points, validates comparison windows, and checks that inferred or unavailable evidence is described with appropriate language.
 
 Every completed request records:
 
@@ -167,7 +169,7 @@ Every completed request records:
 - Selected route, analysis, sub-intent, and answer target
 - Compiled or generated SQL and parameters
 - Validation status, latency, row count, and repair count
-- Evidence keys and certainty levels
+- Semantic claim IDs, expanded dependencies, backend-owned evidence levels and assertion modes
 - Response mode and grounding diagnostics
 
 ## Explicit no-model verification
@@ -212,6 +214,5 @@ docker run --rm -p 8501:10000 --env-file .env -e PORT=10000 lendable-portfolio-i
 ```
 
 The container starts `app.py`, binds Streamlit to `0.0.0.0`, reads Render's `PORT`, exposes `/_stcore/health`, excludes local credentials from the build context, and packages the portfolio database as read-only application data.
-
 
 
