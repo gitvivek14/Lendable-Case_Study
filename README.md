@@ -2,6 +2,8 @@
 
 Lendable Portfolio Intelligence is a governed, SQL-backed analytics agent for loan portfolio risk. Users ask questions in natural language; the system converts each request into a typed semantic plan, selects an appropriate execution route, runs approved SQL against read-only SQLite, validates the returned evidence, and produces an auditable answer with a chart or table and the executed SQL.
 
+Link : https://9a7tbiouqpzzgxwjb5ghiz.streamlit.app/
+
 The language model provides interpretation and explanation. Versioned policies, route-owned contracts, read-only execution, and grounding validation control the financial calculations and claims.
 
 ## Product capabilities
